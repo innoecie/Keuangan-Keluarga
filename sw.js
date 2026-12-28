@@ -1,4 +1,4 @@
-const CACHE_NAME = 'innoecie-shell-v10';
+const CACHE_NAME = 'innoecie-shell-v11';
 const APP_SHELL = ['./', './index.html', './manifest.json', './supabase-config.js', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

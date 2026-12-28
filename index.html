@@ -410,7 +410,7 @@
         budgetItems: [
           // Saving
           { id: 'b-dd', group: 'Saving', name: 'Dana Darurat', amount: 0, auto: true, paid: false },
-          { id: 'b-ops', group: 'Saving', name: 'Operational Fund', amount: 0, auto: true, paid: false },
+          { id: 'b-ops', group: 'Saving', name: 'Operasional Fund', amount: 0, auto: true, paid: false, isDindaOpsAuto: true },
           { id: 'b-soc', group: 'Saving', name: 'Social', amount: 0, auto: true, paid: false },
           // Utility
           { id: 'b-hp-a', group: 'Utility', name: 'Husband Pocket Money', amount: 0, auto: true, paid: false },
@@ -693,24 +693,34 @@
     }
 
     let saveDotTimer = null;
+    function isLocalHost() {
+      const h = (location.hostname || '').toLowerCase();
+      return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.local') || location.protocol === 'file:';
+    }
     function pulseSaveIndicator() {
       const box = document.getElementById('save-indicator');
       const txt = document.getElementById('save-indicator-text');
       if (!box || !txt) return;
+      const localOnly = isLocalHost();
       box.className = 'inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-full shrink-0';
       box.firstElementChild.className = 'w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse';
       txt.textContent = 'Menyimpan';
       clearTimeout(saveDotTimer);
       saveDotTimer = setTimeout(() => {
-        box.className = 'inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full shrink-0';
-        box.firstElementChild.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
-        txt.textContent = 'Tersimpan';
+        box.className = localOnly
+          ? 'inline-flex items-center gap-1 text-[10px] font-semibold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded-full shrink-0'
+          : 'inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full shrink-0';
+        box.firstElementChild.className = localOnly
+          ? 'w-1.5 h-1.5 rounded-full bg-sky-500'
+          : 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+        txt.textContent = localOnly ? 'Lokal (Aman)' : 'Tersimpan';
       }, 450);
     }
 
     let cloudPushTimer = null;
     let lastCloudUpdatedAt = null;
     function getCloudCfg() {
+      if (isLocalHost()) return null;
       const c = window.INNOECIE_CLOUD || {};
       const url = (c.SUPABASE_URL || '').trim().replace(/\/+$/, '');
       const key = (c.SUPABASE_ANON_KEY || '').trim();
@@ -722,12 +732,24 @@
       const wrap = document.getElementById('save-indicator');
       if (txt) txt.textContent = label;
       if (wrap) {
+        const localOnly = isLocalHost();
         wrap.className = isSyncing
           ? 'inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded-full shrink-0'
-          : 'inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full shrink-0';
+          : (localOnly
+              ? 'inline-flex items-center gap-1 text-[10px] font-semibold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded-full shrink-0'
+              : 'inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full shrink-0');
+        if (wrap.firstElementChild) {
+          wrap.firstElementChild.className = isSyncing
+            ? 'w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse'
+            : (localOnly ? 'w-1.5 h-1.5 rounded-full bg-sky-500' : 'w-1.5 h-1.5 rounded-full bg-emerald-500');
+        }
       }
     }
     async function pushCloudState() {
+      if (isLocalHost()) {
+        setSaveStatus('Lokal (Aman)', false);
+        return;
+      }
       const cfg = getCloudCfg();
       if (!cfg || !state) return;
       try {
@@ -753,6 +775,10 @@
       }
     }
     async function pullCloudState(forceRender) {
+      if (isLocalHost()) {
+        setSaveStatus('Lokal (Aman)', false);
+        return;
+      }
       const cfg = getCloudCfg();
       if (!cfg) return;
       try {
@@ -770,8 +796,12 @@
         if (lastCloudUpdatedAt && remote.updated_at && remote.updated_at <= lastCloudUpdatedAt && !forceRender) return;
         lastCloudUpdatedAt = remote.updated_at || new Date().toISOString();
         const curUser = state ? state.currentUser : 'Adit';
+        const curPeriod = state ? state.activePeriod : null;
         state = remote.data;
         state.currentUser = curUser;
+        if (curPeriod && curPeriod >= '2026-12') state.activePeriod = curPeriod;
+        if (typeof ensurePeriod === 'function') ensurePeriod(state.activePeriod || '2026-12');
+        if (typeof syncActiveRefs === 'function') syncActiveRefs();
         if (typeof ensureHealthYear === 'function') {
           ensureHealthYear(state.activeHealthYear || '2026');
         }
@@ -791,6 +821,10 @@
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         pulseSaveIndicator();
       } catch (e) {}
+      if (isLocalHost()) {
+        setSaveStatus('Lokal (Aman)', false);
+        return;
+      }
       if (getCloudCfg()) {
         setSaveStatus('Menyimpan...', true);
         clearTimeout(cloudPushTimer);
@@ -886,6 +920,153 @@
       return next;
     }
 
+    function isDindaOpsItem(item) {
+      if (!item) return false;
+      if (item.isDindaOpsAuto || item.id === 'b-ops') return true;
+      const nm = String(item.name || '').trim().toLowerCase();
+      return item.group === 'Saving' && (nm === 'operasional fund' || nm === 'operational fund');
+    }
+
+    function ensureAndCalcDindaOps(p) {
+      if (!p) return { opsItem: null, nonOpsAllocated: 0, opsVal: 0 };
+      if (!Array.isArray(p.budgetItems)) p.budgetItems = [];
+      let ops = p.budgetItems.find(isDindaOpsItem);
+      if (!ops) {
+        ops = {
+          id: 'b-ops',
+          group: 'Saving',
+          name: 'Operasional Fund',
+          amount: 0,
+          auto: true,
+          paid: false,
+          isDindaOpsAuto: true
+        };
+        p.budgetItems.push(ops);
+      } else {
+        ops.isDindaOpsAuto = true;
+        ops.group = 'Saving';
+        ops.name = 'Operasional Fund';
+        ops.auto = true;
+      }
+      const nonOpsAllocated = p.budgetItems
+        .filter(x => !x.isWifePos && x.id !== 'b-wife' && x !== ops)
+        .reduce((s, x) => s + Number(x.amount || 0), 0);
+      const opsVal = Number(p.wifeBudget || 0) - nonOpsAllocated;
+      ops.amount = opsVal;
+      return { opsItem: ops, nonOpsAllocated, opsVal };
+    }
+
+    function isBudgetRoutine(item) {
+      if (!item) return false;
+      if (isDindaOpsItem(item) || item.isCCAuto || item.id === 'b-cc') return true;
+      if (typeof item.auto === 'boolean') return item.auto;
+      if (item.auto === 'true' || item.auto === 1) return true;
+      if (item.auto === 'false' || item.auto === 0) return false;
+      if (typeof item.routine === 'boolean') return item.routine;
+      return false;
+    }
+
+    function isAditRoutine(item) {
+      if (!item) return false;
+      if (item.isZakatPos || item.isWifePos || item.isBackupPos) return true;
+      if (item.routine === false || item.routine === 'false' || item.routine === 0) return false;
+      return true;
+    }
+
+    function syncRoutineItemsForward(fromYm, targetYm) {
+      if (!fromYm || !targetYm || targetYm <= fromYm) return;
+      const src = state.periods && state.periods[fromYm];
+      const dst = state.periods && state.periods[targetYm];
+      if (!src || !dst) return;
+
+      if (!Array.isArray(dst.budgetItems)) dst.budgetItems = [];
+      (src.budgetItems || []).forEach(item => {
+        if (!isBudgetRoutine(item) || item.id === 'b-cc' || item.isCCAuto) return;
+        const exists = dst.budgetItems.some(x =>
+          x.id === item.id ||
+          (isDindaOpsItem(item) && isDindaOpsItem(x)) ||
+          (x.group === item.group && String(x.name || '').trim().toLowerCase() === String(item.name || '').trim().toLowerCase())
+        );
+        if (!exists) {
+          dst.budgetItems.push({
+            ...item,
+            auto: true,
+            paid: false,
+            ...(isDindaOpsItem(item) ? { amount: 0, isDindaOpsAuto: true, name: 'Operasional Fund', group: 'Saving' } : {})
+          });
+        }
+      });
+
+      if (!Array.isArray(dst.aditItems)) dst.aditItems = [];
+      (src.aditItems || []).forEach(item => {
+        if (!isAditRoutine(item)) return;
+        const exists = dst.aditItems.some(x =>
+          x.id === item.id ||
+          (item.isZakatPos && x.isZakatPos) ||
+          (item.isWifePos && x.isWifePos) ||
+          (item.isBackupPos && x.isBackupPos) ||
+          String(x.name || '').trim().toLowerCase() === String(item.name || '').trim().toLowerCase()
+        );
+        if (!exists) {
+          dst.aditItems.push({
+            ...item,
+            routine: true,
+            paid: false,
+            ...(item.isBackupPos ? { manualOverride: false, amount: 0 } : {})
+          });
+        }
+      });
+    }
+
+    function propagateRoutineFrom(fromYm) {
+      if (!fromYm || !state.periods) return;
+      Object.keys(state.periods)
+        .filter(k => k > fromYm)
+        .sort()
+        .forEach(k => syncRoutineItemsForward(fromYm, k));
+    }
+
+    function deleteBudgetItemFromPeriodForward(fromYm, targetItem) {
+      if (!fromYm || !targetItem || !state.periods) return 0;
+      const targetName = String(targetItem.name || '').trim().toLowerCase();
+      const isSame = (x) =>
+        !isDindaOpsItem(x) &&
+        (x.id === targetItem.id ||
+          (x.group === targetItem.group && String(x.name || '').trim().toLowerCase() === targetName));
+      let removedPeriods = 0;
+      Object.keys(state.periods)
+        .filter(k => k >= fromYm)
+        .sort()
+        .forEach(k => {
+          const per = state.periods[k];
+          if (!per || !Array.isArray(per.budgetItems)) return;
+          const before = per.budgetItems.length;
+          per.budgetItems = per.budgetItems.filter(x => !isSame(x));
+          if (per.budgetItems.length < before) removedPeriods += 1;
+        });
+      return removedPeriods;
+    }
+
+    function deleteAditItemFromPeriodForward(fromYm, targetItem) {
+      if (!fromYm || !targetItem || !state.periods) return 0;
+      const targetName = String(targetItem.name || '').trim().toLowerCase();
+      const isSame = (x) =>
+        !x.isZakatPos && !x.isWifePos && !x.isBackupPos &&
+        (x.id === targetItem.id || String(x.name || '').trim().toLowerCase() === targetName);
+      let removedPeriods = 0;
+      Object.keys(state.periods)
+        .filter(k => k >= fromYm)
+        .sort()
+        .forEach(k => {
+          const per = state.periods[k];
+          if (!per || !Array.isArray(per.aditItems)) return;
+          const before = per.aditItems.length;
+          per.aditItems = per.aditItems.filter(x => !isSame(x));
+          if (per.aditItems.length < before) removedPeriods += 1;
+        });
+      return removedPeriods;
+    }
+
     function ensurePeriod(ym) {
       if (!state.periods) state.periods = {};
       if (state.periods[ym]) return state.periods[ym];
@@ -898,22 +1079,32 @@
         { id: 'inc-add', name: 'Additional Income', owner: 'Bersama', amount: 0, zakatAuto: false }
       ];
       const clonedBudget = src
-        ? src.budgetItems.filter(x => x.isCCAuto || x.id === 'b-cc' || x.auto !== false).map(x => ({ ...x, paid: false }))
+        ? (src.budgetItems || [])
+            .filter(x => x.id !== 'b-cc' && !x.isCCAuto && isBudgetRoutine(x))
+            .map(x => ({
+              ...x,
+              auto: true,
+              paid: false,
+              ...(isDindaOpsItem(x) ? { amount: 0, isDindaOpsAuto: true, name: 'Operasional Fund', group: 'Saving' } : {})
+            }))
         : [];
       const clonedAditItems = (src && Array.isArray(src.aditItems))
-        ? src.aditItems.filter(x => x.isZakatPos || x.isWifePos || x.isBackupPos || x.routine !== false).map(x => ({ ...x, paid: false, ...(x.isBackupPos ? { manualOverride: false, amount: 0 } : {}) }))
+        ? src.aditItems.filter(isAditRoutine).map(x => ({ ...x, routine: true, paid: false, ...(x.isBackupPos ? { manualOverride: false, amount: 0 } : {}) }))
         : [{ id: 'adit-wife', name: 'Pos Istri', amount: src && typeof src.wifeBudget === 'number' ? src.wifeBudget : 0, paid: false, isWifePos: true, routine: true }];
       const clonedCC = (src && prevKey && ym > prevKey) ? rollCCForNextPeriod(src.ccTransactions) : [];
-      state.periods[ym] = {
+      const created = {
         incomes: clonedIncomes,
         budgetItems: clonedBudget,
         aditItems: clonedAditItems,
         ccTransactions: clonedCC,
+        ccEarlyPayments: [],
         ccPaidThisMonth: 0,
         ccSettled: false,
         wifeBudget: src && typeof src.wifeBudget === 'number' ? src.wifeBudget : 0,
         wifeExpenses: []
       };
+      ensureAndCalcDindaOps(created);
+      state.periods[ym] = created;
       return state.periods[ym];
     }
 
@@ -928,6 +1119,57 @@
 
     function getPeriodCCPaidTotal(p) {
       return (p.ccTransactions || []).reduce((s, x) => s + (x.prepaid ? Number(x.amount || 0) : 0), 0);
+    }
+
+    function ensurePeriodCCEarlyPayments(p) {
+      if (!p) return [];
+      if (!Array.isArray(p.ccEarlyPayments)) {
+        const legacyPaid = Number(p.ccPaidThisMonth || 0);
+        p.ccEarlyPayments = legacyPaid > 0
+          ? [{ id: 'cce-legacy-' + Date.now(), date: '', amount: legacyPaid, fundId: '', fundName: 'Manual (sebelumnya)', note: 'Pembayaran awal tersimpan' }]
+          : [];
+      }
+      return p.ccEarlyPayments;
+    }
+
+    function getPeriodCCEarlyPaidTotal(p) {
+      if (!p) return 0;
+      if (Array.isArray(p.ccEarlyPayments)) {
+        return p.ccEarlyPayments.reduce((s, x) => s + Number(x.amount || 0), 0);
+      }
+      return Number(p.ccPaidThisMonth || 0);
+    }
+
+    function syncPeriodCCPaid(p) {
+      if (!p) return 0;
+      const total = getPeriodCCEarlyPaidTotal(p);
+      p.ccPaidThisMonth = total;
+      return total;
+    }
+
+    function syncCCEarlyPaymentFundEntry(ym, payment, removeOnly) {
+      if (!state.funds || !payment) return;
+      const targetRefId = String(payment.id);
+      state.funds.forEach(f => {
+        if (f.id === 'cc-paid') return;
+        if (!Array.isArray(f.entries)) f.entries = [];
+        f.entries = f.entries.filter(e => !(e.ccEarlyRef && String(e.ccEarlyRef.paymentId) === targetRefId));
+      });
+      if (!removeOnly && payment.fundId && payment.fundId !== 'cc-paid') {
+        const fund = state.funds.find(f => f.id === payment.fundId);
+        if (fund) {
+          if (!Array.isArray(fund.entries)) fund.entries = [];
+          fund.entries.unshift({
+            id: 'f-cce-' + targetRefId,
+            date: payment.date || new Date().toISOString().slice(0, 10),
+            type: 'out',
+            amount: Number(payment.amount || 0),
+            note: `[Bayar CC ${getPeriodLabel(ym)}] ${payment.note || 'Pembayaran awal'}`,
+            ccEarlyRef: { ym, paymentId: targetRefId }
+          });
+        }
+      }
+      syncCCFundEntries();
     }
 
     // Rule: Auto CC matches the same period (e.g. January Budget <-> January CC)
@@ -966,6 +1208,17 @@
             });
           });
         }
+        const earlyPaysFromCCFund = (Array.isArray(p.ccEarlyPayments) ? p.ccEarlyPayments : []).filter(ep => ep && ep.fundId === 'cc-paid');
+        earlyPaysFromCCFund.forEach(ep => {
+          entries.push({
+            id: 'f-cce-' + String(ep.id),
+            date: ep.date || ym + '-01',
+            type: 'out',
+            amount: Number(ep.amount || 0),
+            note: `[Bayar CC Duluan ${getPeriodLabel(ym)}] ${ep.note || 'Pembayaran awal'}`,
+            ccEarlyRef: { ym, paymentId: String(ep.id) }
+          });
+        });
       });
       ccFund.entries = entries;
     }
@@ -1020,13 +1273,17 @@
 
     const MIN_PERIOD = '2026-12';
     function switchPeriod(delta) {
-      const next = shiftPeriodKey(state.activePeriod || MIN_PERIOD, delta);
+      const prevYm = state.activePeriod || MIN_PERIOD;
+      const next = shiftPeriodKey(prevYm, delta);
       if (next < MIN_PERIOD) {
         showToast('Periode dimulai dari Desember 2026');
         return;
       }
       state.activePeriod = next;
       ensurePeriod(state.activePeriod);
+      if (delta > 0) {
+        syncRoutineItemsForward(prevYm, next);
+      }
       syncActiveRefs();
       saveState();
       renderActiveTab();
@@ -1521,15 +1778,19 @@
                 <i data-lucide="eye" class="w-4 h-4 text-pink-600"></i>
                 <div>
                   <p class="text-xs font-bold text-slate-800">Pantau Pos Bulanan Dinda</p>
-                  <p class="text-[10px] text-slate-500">Hanya lihat (read-only) · Total terbagi ${rp(state.budgetItems.filter(x => !x.isWifePos && x.id !== 'b-wife').reduce((sm, x) => sm + Number(x.amount || 0), 0))}</p>
+                  ${(() => {
+                    const opsInfo = ensureAndCalcDindaOps(p);
+                    return `<p class="text-[10px] text-slate-500">Hanya lihat (read-only) · Total terbagi ${rp(opsInfo.nonOpsAllocated)}</p>`;
+                  })()}
                 </div>
               </div>
               <i data-lucide="${showDindaInAdit ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4 text-slate-400"></i>
             </button>
             ${showDindaInAdit ? (() => {
+              const opsInfo = ensureAndCalcDindaOps(p);
               const dItems = state.budgetItems.filter(x => !x.isWifePos && x.id !== 'b-wife');
-              const dAlloc = dItems.reduce((sm, x) => sm + Number(x.amount || 0), 0);
-              const dRem = Number(p.wifeBudget || 0) - dAlloc;
+              const dAlloc = opsInfo.nonOpsAllocated;
+              const dRem = opsInfo.opsVal;
               return `
                 <div class="px-4 pb-4 pt-1 border-t border-slate-100 space-y-2.5 bg-slate-50/50">
                   <div class="grid grid-cols-2 gap-2 text-xs pt-2">
@@ -1538,8 +1799,8 @@
                       <p class="font-bold text-slate-900">${rp(dAlloc)}</p>
                     </div>
                     <div class="bg-white border border-slate-200 rounded-xl p-2">
-                      <p class="text-[10px] text-slate-500">Sisa Dana Dinda</p>
-                      <p class="font-bold ${dRem >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${rp(dRem)}</p>
+                      <p class="text-[10px] text-slate-500">Operasional Fund</p>
+                      <p class="font-bold ${dRem < 0 ? 'text-rose-600' : (dRem > 0 ? 'text-emerald-700' : 'text-slate-800')}">${dRem > 0 ? '+' : ''}${rp(dRem)}</p>
                     </div>
                   </div>
                   ${['Saving', 'Utility', 'Liability', 'Wants'].map(g => {
@@ -1552,12 +1813,18 @@
                           <span>${rp(gi.reduce((sm, x) => sm + Number(x.amount || 0), 0))}</span>
                         </div>
                         <div class="divide-y divide-slate-100">
-                          ${gi.map(it => `
-                            <div class="py-1.5 flex items-center justify-between text-xs">
-                              <span class="${it.paid ? 'line-through text-slate-400' : 'text-slate-700'} truncate pr-2">${it.paid ? '✓ ' : ''}${escapeHtml(it.name)}</span>
-                              <span class="font-semibold text-slate-800 shrink-0">${rp(it.amount)}</span>
+                          ${gi.map(it => {
+                            const isOps = isDindaOpsItem(it);
+                            const amtCls = isOps
+                              ? (it.amount < 0 ? 'text-rose-600' : (it.amount > 0 ? 'text-emerald-600' : 'text-slate-700'))
+                              : 'text-slate-800';
+                            return `
+                            <div class="py-1.5 flex items-center justify-between text-xs gap-2">
+                              <span class="${it.paid ? 'line-through text-slate-400' : 'text-slate-700'} truncate">${it.paid ? '✓ ' : ''}${escapeHtml(it.name)}${isOps ? ' <span class="ml-1 text-[9px] font-semibold bg-sky-50 text-sky-700 px-1.5 py-0.5 rounded">Auto</span>' : ''}</span>
+                              <span class="font-semibold ${amtCls} shrink-0">${isOps && it.amount > 0 ? '+' : ''}${rp(it.amount)}</span>
                             </div>
-                          `).join('')}
+                          `;
+                          }).join('')}
                         </div>
                       </div>
                     `;
@@ -1622,12 +1889,16 @@
         return;
       }
 
-      // === MODE DINDA: Full monthly breakdown (Saving, Utility, Liability, Wants) + CC auto ===
+      // === MODE DINDA: Full monthly breakdown (Saving, Utility, Liability, Wants) + Operasional Fund otomatis ===
       const totalBudget = Number(p.wifeBudget || 0);
-      const totalAllocated = state.budgetItems.reduce((s, x) => s + Number(x.amount || 0), 0);
-      const dindaSisa = totalBudget - totalAllocated;
-      const dindaSavingGroup = state.budgetItems.filter(x => x.group === 'Saving').reduce((s, x) => s + Number(x.amount || 0), 0) + Math.max(0, dindaSisa);
-      const savingPct = totalBudget > 0 ? (dindaSavingGroup / totalBudget * 100) : 0;
+      const { nonOpsAllocated, opsVal } = ensureAndCalcDindaOps(p);
+      state.budgetItems = p.budgetItems;
+      const totalAllocated = nonOpsAllocated;
+      const dindaSisa = opsVal;
+      const dindaSavingGroup = state.budgetItems
+        .filter(x => x.group === 'Saving' && !x.isWifePos && x.id !== 'b-wife')
+        .reduce((s, x) => s + Number(x.amount || 0), 0);
+      const savingPct = totalBudget > 0 ? Math.max(0, (dindaSavingGroup / totalBudget * 100)) : 0;
       const aditTotalIncome = state.incomes.reduce((s, x) => s + Number(x.amount || 0), 0);
       const aditNetBackupAll = Object.keys(state.periods || {}).reduce((s, k) => s + getPeriodBackupAmount(state.periods[k]), 0);
       const aditSisaCur = getPeriodRawSisa(p);
@@ -1727,7 +1998,13 @@
                   <span class="text-sm font-bold text-slate-800">${rp(gSum)}</span>
                 </div>
                 <div class="divide-y divide-slate-100">
-                  ${items.map(item => `
+                  ${items.map(item => {
+                    const isOps = isDindaOpsItem(item);
+                    const isRutin = isBudgetRoutine(item);
+                    const amtCls = isOps
+                      ? (item.amount < 0 ? 'text-rose-600' : (item.amount > 0 ? 'text-emerald-600' : 'text-slate-700'))
+                      : 'text-slate-700';
+                    return `
                     <div class="py-2.5 flex items-center justify-between gap-3">
                       <button type="button" data-toggle-budget="${item.id}" class="flex items-center gap-3 min-w-0 text-left flex-1">
                         <span class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${item.paid ? 'bg-pink-600 border-pink-600 text-white' : 'border-slate-300 bg-white'}">
@@ -1736,14 +2013,17 @@
                         <div class="min-w-0">
                           <p class="text-sm font-medium truncate ${item.paid ? 'line-through text-slate-400' : 'text-slate-800'}">
                             ${escapeHtml(item.name)}
-                            ${item.isCCAuto ? `<span class="ml-1 text-[10px] font-semibold px-1.5 py-0.5 rounded ${ccIsSettled ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'}">${ccIsSettled ? 'Lunas ✓' : 'Auto CC'}</span>` : (item.auto ? '<span class="ml-1 text-[10px] font-semibold bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded">Rutin</span>' : '')}
+                            ${item.isCCAuto ? `<span class="ml-1 text-[10px] font-semibold px-1.5 py-0.5 rounded ${ccIsSettled ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'}">${ccIsSettled ? 'Lunas ✓' : 'Auto CC'}</span>` : (isOps ? '<span class="ml-1 text-[10px] font-semibold bg-sky-50 text-sky-700 px-1.5 py-0.5 rounded">Auto</span>' : '')}
+                            ${!item.isCCAuto && isRutin ? '<span class="ml-1 text-[9px] font-semibold bg-teal-50 text-teal-700 px-1.5 py-0.5 rounded">Rutin</span>' : ''}
                           </p>
+                          ${isOps ? '<p class="text-[10px] text-slate-500">Otomatis dari sisa Dana Dinda</p>' : ''}
                           ${item.isCCAuto && !ccIsSettled && ccPaidTotal > 0 ? `<p class="text-[10px] text-emerald-600 font-medium">Disisihkan: ${rp(ccPaidTotal)} · Sisa ${rp(Math.max(0, ccAutoTotal - ccPaidTotal))}</p>` : ''}
                         </div>
                       </button>
-                      <button type="button" data-edit-budget="${item.id}" class="text-sm font-semibold text-slate-700 hover:text-pink-600 shrink-0">${rp(item.amount)}</button>
+                      <button type="button" data-edit-budget="${item.id}" class="text-sm font-semibold ${amtCls} hover:text-pink-600 shrink-0 whitespace-nowrap">${isOps && item.amount > 0 ? '+' : ''}${rp(item.amount)}</button>
                     </div>
-                  `).join('')}
+                  `;
+                  }).join('')}
                 </div>
               </div>
             `;
@@ -1791,6 +2071,8 @@
             syncActiveRefs();
             switchTab('cc');
             showToast('Menampilkan CC ' + getPeriodLabel(ccSourceKey));
+          } else if (isDindaOpsItem(item)) {
+            showToast('Operasional Fund dihitung otomatis dari sisa Dana Dinda');
           } else {
             openBudgetItemModal(item);
           }
@@ -1932,6 +2214,7 @@
             <input type="checkbox" name="routine" ${(!item || item.routine !== false) ? 'checked' : ''} class="w-4 h-4 accent-teal-600 rounded" />
             Rutin tiap bulan (otomatis muncul bulan depan)
           </label>
+          ${isEdit && !item.isWifePos && !item.isZakatPos && !item.isBackupPos && isAditRoutine(item) ? `<p class="text-[10px] text-slate-500">Hapus pos rutin akan menghapus dari bulan ini & bulan selanjutnya (bulan sebelumnya tetap aman).</p>` : ''}
           <div class="flex gap-2 pt-1">
             ${isEdit && !item.isWifePos && !item.isZakatPos ? `<button type="button" id="btn-del-adit" class="px-4 py-2.5 rounded-xl bg-rose-50 text-rose-600 font-semibold text-sm">Hapus</button>` : ''}
             <button type="submit" class="btn-primary flex-1">${isEdit ? 'Simpan' : 'Tambahkan'}</button>
@@ -1951,14 +2234,23 @@
         } else {
           periodObj.aditItems.push({ id: 'adit-' + Date.now(), name: fd.get('name').trim(), amount: amt, paid: false, routine: isRoutine });
         }
+        if (isRoutine) propagateRoutineFrom(state.activePeriod);
         saveState(); closeModal(); renderBudget(); lucide.createIcons();
         showToast(isEdit ? 'Pos Adit diperbarui' : 'Pos Adit ditambahkan');
       });
       if (isEdit && !item.isWifePos && !item.isZakatPos) {
         document.getElementById('btn-del-adit').addEventListener('click', () => {
-          periodObj.aditItems = periodObj.aditItems.filter(x => x.id !== item.id);
+          const wasRoutine = isAditRoutine(item);
+          if (wasRoutine) {
+            deleteAditItemFromPeriodForward(state.activePeriod, item);
+          } else {
+            periodObj.aditItems = periodObj.aditItems.filter(x => x.id !== item.id);
+          }
+          syncActiveRefs();
           saveState(); closeModal(); renderBudget(); lucide.createIcons();
-          showToast('Pos dihapus');
+          showToast(wasRoutine
+            ? `Pos rutin dihapus dari ${getPeriodLabel(state.activePeriod)} & bulan selanjutnya`
+            : 'Pos dihapus');
         });
       }
     }
@@ -2035,9 +2327,10 @@
             <input type="text" inputmode="numeric" data-currency="true" name="amount" class="input-ui" required value="${item ? fmtDots(item.amount) : ''}" placeholder="0" />
           </div>
           <label class="flex items-center gap-2 text-xs text-slate-600 pt-1">
-            <input type="checkbox" name="auto" ${item && item.auto ? 'checked' : ''} class="rounded text-teal-600" />
+            <input type="checkbox" name="auto" ${item && isBudgetRoutine(item) ? 'checked' : ''} class="rounded text-teal-600" />
             Pos rutin tiap bulan (Automation)
           </label>
+          ${isEdit && isBudgetRoutine(item) ? `<p class="text-[10px] text-slate-500">Hapus pos rutin akan menghapus dari bulan ini & bulan selanjutnya (bulan sebelumnya tetap aman).</p>` : ''}
           <div class="flex gap-2 pt-2">
             ${isEdit ? `<button type="button" id="btn-del-budget" class="px-4 py-2.5 rounded-xl bg-rose-50 text-rose-600 font-semibold text-sm">Hapus</button>` : ''}
             <button type="submit" class="btn-primary flex-1">${isEdit ? 'Simpan' : 'Tambahkan'}</button>
@@ -2047,21 +2340,23 @@
       document.getElementById('form-budget').addEventListener('submit', e => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        const isAuto = Boolean(fd.get('auto'));
         if (isEdit) {
           item.group = fd.get('group');
           item.name = fd.get('name').trim();
           item.amount = Math.max(0, parseMoney(fd.get('amount')));
-          item.auto = Boolean(fd.get('auto'));
+          item.auto = isAuto;
         } else {
           state.budgetItems.push({
             id: 'b-' + Date.now(),
             group: fd.get('group'),
             name: fd.get('name').trim(),
             amount: Math.max(0, parseMoney(fd.get('amount'))),
-            auto: Boolean(fd.get('auto')),
+            auto: isAuto,
             paid: false
           });
         }
+        if (isAuto) propagateRoutineFrom(state.activePeriod);
         saveState();
         closeModal();
         renderBudget();
@@ -2071,13 +2366,20 @@
       if (isEdit) {
         document.getElementById('btn-del-budget').addEventListener('click', () => {
           const curP = getActivePeriod();
-          curP.budgetItems = (curP.budgetItems || []).filter(x => x.id !== item.id);
-          state.budgetItems = curP.budgetItems;
+          const wasRoutine = isBudgetRoutine(item);
+          if (wasRoutine) {
+            deleteBudgetItemFromPeriodForward(state.activePeriod, item);
+          } else {
+            curP.budgetItems = (curP.budgetItems || []).filter(x => x.id !== item.id);
+          }
+          syncActiveRefs();
           saveState();
           closeModal();
           renderBudget();
           lucide.createIcons();
-          showToast('Pos dihapus');
+          showToast(wasRoutine
+            ? `Pos rutin dihapus dari ${getPeriodLabel(state.activePeriod)} & bulan selanjutnya`
+            : 'Pos dihapus');
         });
       }
     }
@@ -2134,10 +2436,17 @@
     // ============ TAB 2: CREDIT CARD ============
     function renderCC() {
       syncActiveRefs();
+      const curP = getActivePeriod();
+      const earlyPayments = ensurePeriodCCEarlyPayments(curP);
       const totalTagihan = state.ccTransactions.reduce((s, x) => s + Number(x.amount || 0), 0);
       const totalLimitUsed = state.ccTransactions.reduce((s, x) => s + Number(x.limitUsed ?? x.amount ?? 0), 0);
-      const remainingLimit = state.ccLimit - totalLimitUsed + Number(state.ccPaidThisMonth || 0);
-      const usedPct = state.ccLimit > 0 ? Math.min(100, Math.max(0, (totalLimitUsed - state.ccPaidThisMonth) / state.ccLimit * 100)) : 0;
+      const totalPrepaid = getPeriodCCPaidTotal(curP);
+      const totalEarlyPaid = syncPeriodCCPaid(curP);
+      state.ccPaidThisMonth = totalEarlyPaid;
+      const effectiveLimitUsed = Math.max(0, totalLimitUsed - totalEarlyPaid);
+      const remainingLimit = state.ccLimit - totalLimitUsed + totalEarlyPaid;
+      const usedPct = state.ccLimit > 0 ? Math.min(100, Math.max(0, effectiveLimitUsed / state.ccLimit * 100)) : 0;
+      const sisaTagihan = Math.max(0, totalTagihan - totalEarlyPaid);
 
       const el = document.getElementById('view-cc');
       el.innerHTML = `
@@ -2154,56 +2463,88 @@
               <i data-lucide="chevron-right" class="w-4 h-4"></i>
             </button>
           </div>
-          <div class="flex items-start justify-between">
-            <div>
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
               <p class="text-xs text-indigo-200 font-medium">Sisa Limit Kartu Kredit</p>
-              <p class="text-2xl font-extrabold mt-0.5">${rp(remainingLimit)}</p>
+              <p class="text-2xl font-extrabold mt-0.5 whitespace-nowrap">${rp(remainingLimit)}</p>
             </div>
-            <span class="text-[11px] bg-white/15 px-2.5 py-1 rounded-full font-semibold">Limit ${rp(state.ccLimit)}</span>
+            <span class="text-[11px] bg-white/15 px-2.5 py-1 rounded-full font-semibold shrink-0 whitespace-nowrap">Limit ${rp(state.ccLimit)}</span>
           </div>
           <div class="mt-4">
-            <div class="flex justify-between text-[11px] text-slate-300 mb-1">
-              <span>Limit Terpakai (${usedPct.toFixed(1)}%)</span>
-              <span>${rp(totalLimitUsed)}</span>
+            <div class="flex justify-between text-[11px] text-slate-300 mb-1 gap-2">
+              <span class="truncate">Limit Terpakai (${usedPct.toFixed(1)}%)</span>
+              <span class="shrink-0 whitespace-nowrap">${rp(effectiveLimitUsed)}</span>
             </div>
             <div class="w-full h-2 bg-white/15 rounded-full overflow-hidden">
               <div class="h-full ${usedPct > 80 ? 'bg-rose-400' : 'bg-indigo-400'} rounded-full" style="width:${usedPct}%"></div>
             </div>
+            ${totalEarlyPaid > 0 ? `<p class="text-[10px] text-emerald-200/90 mt-1">Limit awal ${rp(totalLimitUsed)} · sudah kembali ${rp(totalEarlyPaid)}</p>` : ''}
           </div>
           <div class="grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-white/10">
-            <div>
-              <p class="text-[10px] text-slate-300">Tagihan Bulan Ini</p>
-              <p class="text-sm font-bold text-white">${rp(totalTagihan)}</p>
+            <div class="min-w-0">
+              <p class="text-[10px] text-slate-300 truncate">Tagihan</p>
+              <p class="text-xs sm:text-sm font-bold text-white whitespace-nowrap">${rp(totalTagihan)}</p>
             </div>
-            <div>
-              <p class="text-[10px] text-slate-300">Sudah Dibayar ✓</p>
-              <p class="text-sm font-bold text-emerald-300">${rp(getPeriodCCPaidTotal(getActivePeriod()))}</p>
+            <div class="min-w-0">
+              <p class="text-[10px] text-slate-300 truncate">Bayar Duluan</p>
+              <p class="text-xs sm:text-sm font-bold text-emerald-300 whitespace-nowrap">${rp(totalEarlyPaid)}</p>
             </div>
-            <div>
-              <p class="text-[10px] text-slate-300">Sisa Belum</p>
-              <p class="text-sm font-bold text-amber-300">${rp(Math.max(0, totalTagihan - getPeriodCCPaidTotal(getActivePeriod())))}</p>
+            <div class="min-w-0 text-right">
+              <p class="text-[10px] text-slate-300 truncate">Sisa Belum</p>
+              <p class="text-xs sm:text-sm font-bold text-amber-300 whitespace-nowrap">${rp(sisaTagihan)}</p>
             </div>
+          </div>
+          <div class="mt-2.5 pt-2.5 border-t border-white/10 flex items-center justify-between text-[11px]">
+            <span class="text-slate-300">Disisihkan ke kantong bank (✓)</span>
+            <span class="font-bold text-indigo-200 whitespace-nowrap">${rp(totalPrepaid)}</span>
           </div>
         </div>
 
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <button type="button" id="btn-settle-cc" class="text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 border transition-all ${getActivePeriod().ccSettled ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'}">
-            <i data-lucide="${getActivePeriod().ccSettled ? 'check-circle-2' : 'circle-check'}" class="w-4 h-4"></i>
-            ${getActivePeriod().ccSettled ? 'Tagihan Lunas ✓' : 'Tandai Lunas'}
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" id="btn-early-pay-cc" class="text-xs font-bold px-3 py-2.5 rounded-xl flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white transition-all">
+            <i data-lucide="wallet" class="w-4 h-4"></i> Bayar Duluan
           </button>
-          <div class="flex items-center gap-1.5">
-            <button type="button" id="btn-roll-cc" class="text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-2 rounded-xl flex items-center gap-1">
-              <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i> Bulan Depan
-            </button>
-            <button type="button" id="btn-add-cc" class="btn-primary text-xs px-3 py-2 flex items-center gap-1">
-              <i data-lucide="plus" class="w-3.5 h-3.5"></i> Transaksi
-            </button>
-          </div>
+          <button type="button" id="btn-settle-cc" class="text-xs font-bold px-3 py-2.5 rounded-xl flex items-center justify-center gap-1.5 border transition-all ${curP.ccSettled ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-emerald-700 border-emerald-300 hover:bg-emerald-50'}">
+            <i data-lucide="${curP.ccSettled ? 'check-circle-2' : 'circle-check'}" class="w-4 h-4"></i>
+            ${curP.ccSettled ? 'Tagihan Lunas ✓' : 'Tandai Lunas'}
+          </button>
+          <button type="button" id="btn-roll-cc" class="text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-3 py-2 rounded-xl flex items-center justify-center gap-1.5">
+            <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i> Bulan Depan
+          </button>
+          <button type="button" id="btn-add-cc" class="btn-primary text-xs px-3 py-2 flex items-center justify-center gap-1.5">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i> Transaksi
+          </button>
         </div>
-        ${getActivePeriod().ccSettled ? `
+        ${curP.ccSettled ? `
           <div class="px-3.5 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
             <i data-lucide="check-circle-2" class="w-4 h-4 shrink-0"></i>
             <span>Tagihan CC <b>${escapeHtml(getPeriodLabel(state.activePeriod))}</b> sudah <b>LUNAS</b>. Semua sisihan bulan ini di kantong <b>CC Terbayar (Bank)</b> otomatis dihapus.</span>
+          </div>
+        ` : ''}
+
+        ${earlyPayments.length > 0 ? `
+          <div class="card p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">Limit Kembali</span>
+                <h3 class="text-xs font-bold text-slate-800 truncate">Riwayat Bayar Duluan</h3>
+              </div>
+              <span class="text-xs font-extrabold text-emerald-600 whitespace-nowrap shrink-0">${rp(totalEarlyPaid)}</span>
+            </div>
+            <div class="divide-y divide-slate-100">
+              ${sortByDateDesc(earlyPayments).map(ep => `
+                <button type="button" data-edit-early-cc="${escapeHtml(String(ep.id))}" class="w-full py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-50 rounded-lg px-1 transition-colors">
+                  <div class="min-w-0">
+                    <p class="text-xs font-semibold text-slate-800 truncate">${escapeHtml(ep.note || 'Bayar CC duluan')}</p>
+                    <p class="text-[10px] text-slate-500 truncate">${escapeHtml(ep.date || '-')} · ${ep.fundId ? 'Kantong: ' + escapeHtml(ep.fundName || ep.fundId) : 'Manual'}</p>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <span class="text-xs font-bold text-emerald-600 whitespace-nowrap">${rp(ep.amount)}</span>
+                    <i data-lucide="pencil" class="w-3 h-3 text-slate-400"></i>
+                  </div>
+                </button>
+              `).join('')}
+            </div>
           </div>
         ` : ''}
 
@@ -2256,6 +2597,13 @@
         </div>
       `;
 
+      document.getElementById('btn-early-pay-cc').addEventListener('click', () => openCCEarlyPaymentModal(null));
+      el.querySelectorAll('[data-edit-early-cc]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const ep = earlyPayments.find(x => String(x.id) === String(btn.dataset.editEarlyCc));
+          if (ep) openCCEarlyPaymentModal(ep);
+        });
+      });
       document.getElementById('btn-settle-cc').addEventListener('click', () => {
         const p = getActivePeriod();
         p.ccSettled = !p.ccSettled;
@@ -2287,7 +2635,9 @@
         const rolled = rollCCForNextPeriod(curP.ccTransactions);
         const targetP = ensurePeriod(nextKey);
         targetP.ccTransactions = rolled;
+        targetP.ccEarlyPayments = [];
         targetP.ccPaidThisMonth = 0;
+        syncRoutineItemsForward(state.activePeriod, nextKey);
         state.activePeriod = nextKey;
         syncActiveRefs();
         saveState();
@@ -2328,6 +2678,96 @@
           showToast('Transaksi CC dihapus');
         });
       });
+    }
+
+    function openCCEarlyPaymentModal(payment) {
+      syncCCFundEntries();
+      const isEdit = Boolean(payment);
+      const curYm = state.activePeriod || MIN_PERIOD;
+      const curP = getActivePeriod();
+      const list = ensurePeriodCCEarlyPayments(curP);
+      const selectableFunds = (state.funds || []).slice().sort((a, b) => (a.id === 'cc-paid' ? -1 : (b.id === 'cc-paid' ? 1 : 0)));
+      const today = new Date().toISOString().slice(0, 10);
+      const curFundId = isEdit ? (payment.fundId || '') : (selectableFunds.some(f => f.id === 'cc-paid') ? 'cc-paid' : (selectableFunds[0] ? selectableFunds[0].id : ''));
+
+      openModal(isEdit ? 'Edit Bayar CC Duluan' : 'Bayar CC Duluan', `
+        <form id="form-cc-early" class="space-y-3">
+          <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px] text-indigo-700 leading-relaxed">
+            Pembayaran awal otomatis <b>mengembalikan limit CC terpakai</b> periode <b>${escapeHtml(getPeriodLabel(curYm))}</b> dan memotong saldo kantong yang dipilih (termasuk <b>CC Terbayar (Bank)</b>).
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-600 block mb-1">Tanggal</label>
+            <input type="date" name="date" class="input-ui" value="${escapeHtml((isEdit && payment.date) ? payment.date : today)}" required />
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-600 block mb-1">Nominal Bayar (Rp)</label>
+            <input type="text" inputmode="numeric" data-currency="true" name="amount" class="input-ui" required value="${isEdit ? fmtDots(payment.amount || 0) : ''}" placeholder="500.000" />
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-600 block mb-1">Potong dari Kantong</label>
+            <select name="fundId" class="input-ui">
+              <option value="" ${curFundId === '' ? 'selected' : ''}>Manual (tidak potong kantong)</option>
+              ${selectableFunds.map(f => `<option value="${escapeHtml(f.id)}" ${curFundId === f.id ? 'selected' : ''}>${escapeHtml(f.name)} (Saldo: ${rp(getFundBalance(f))})</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-slate-600 block mb-1">Catatan</label>
+            <input type="text" name="note" class="input-ui" value="${isEdit ? escapeHtml(payment.note || '') : ''}" placeholder="Misal: Cicil bayar tagihan duluan" />
+          </div>
+          <div class="flex gap-2 pt-2">
+            ${isEdit ? `<button type="button" id="btn-del-cc-early" class="px-4 py-2.5 rounded-xl bg-rose-50 text-rose-600 font-semibold text-sm">Hapus</button>` : ''}
+            <button type="submit" class="btn-primary flex-1">${isEdit ? 'Simpan' : 'Catat Pembayaran'}</button>
+          </div>
+        </form>
+      `);
+
+      document.getElementById('form-cc-early').addEventListener('submit', e => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const amt = Math.max(0, parseMoney(fd.get('amount')));
+        if (amt <= 0) {
+          showToast('Nominal pembayaran harus lebih dari Rp 0');
+          return;
+        }
+        const fundId = String(fd.get('fundId') || '');
+        const pickedFund = fundId ? (state.funds || []).find(f => f.id === fundId) : null;
+        const payload = {
+          id: isEdit ? payment.id : ('cce-' + Date.now()),
+          date: fd.get('date') || today,
+          amount: amt,
+          fundId: pickedFund ? pickedFund.id : '',
+          fundName: pickedFund ? pickedFund.name : 'Manual',
+          note: (fd.get('note') || '').trim() || 'Bayar CC duluan'
+        };
+        if (isEdit) {
+          Object.assign(payment, payload);
+        } else {
+          list.unshift(payload);
+        }
+        syncCCEarlyPaymentFundEntry(curYm, payload, false);
+        syncPeriodCCPaid(curP);
+        syncActiveRefs();
+        saveState();
+        closeModal();
+        renderCC();
+        lucide.createIcons();
+        showToast(pickedFund ? `Dicatat & memotong kantong ${pickedFund.name}` : 'Pembayaran CC duluan dicatat');
+      });
+
+      if (isEdit) {
+        document.getElementById('btn-del-cc-early').addEventListener('click', () => {
+          syncCCEarlyPaymentFundEntry(curYm, payment, true);
+          curP.ccEarlyPayments = list.filter(x => String(x.id) !== String(payment.id));
+          syncCCFundEntries();
+          syncPeriodCCPaid(curP);
+          syncActiveRefs();
+          saveState();
+          closeModal();
+          renderCC();
+          lucide.createIcons();
+          showToast('Pembayaran dihapus & saldo kantong dikembalikan');
+        });
+      }
     }
 
     function openEditCCModal(tx) {
@@ -2673,14 +3113,14 @@
               : sortByDateDesc(activeFund.entries).map(e => `
               <div class="py-2.5 flex items-center justify-between gap-2">
                 <button type="button" data-edit-fund-entry="${escapeHtml(String(e.id))}" class="flex-1 min-w-0 text-left">
-                  <p class="text-sm font-medium text-slate-800 truncate">${escapeHtml(e.note)}</p>
+                  <p class="text-sm font-medium text-slate-800 truncate">${escapeHtml(e.note)}${e.ccEarlyRef ? ' <span class="ml-1 text-[9px] font-semibold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded">Auto CC</span>' : ''}</p>
                   <p class="text-[11px] text-slate-400">${e.date || '-'}</p>
                 </button>
                 <div class="flex items-center gap-1 shrink-0">
                   <button type="button" data-edit-fund-entry="${escapeHtml(String(e.id))}" class="text-sm font-bold ${e.type === 'in' ? 'text-emerald-600' : 'text-rose-600'}">
                     ${e.type === 'in' ? '+' : '-'}${rp(e.amount)}
                   </button>
-                  ${activeFund.id !== 'cc-paid' ? `
+                  ${activeFund.id !== 'cc-paid' && !e.ccEarlyRef ? `
                     <button type="button" data-edit-fund-entry="${escapeHtml(String(e.id))}" title="Edit mutasi" class="p-1 text-slate-400 hover:text-teal-600">
                       <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
                     </button>
@@ -2701,6 +3141,10 @@
           const eid = btn.dataset.editFundEntry;
           const entry = activeFund.entries.find(x => String(x.id) === String(eid));
           if (!entry) return;
+          if (entry.ccEarlyRef) {
+            showToast('Mutasi Bayar CC Duluan dikelola dari tab CC');
+            return;
+          }
           openModal('Edit Mutasi Kantong', `
             <form id="form-edit-fund-entry" class="space-y-3">
               <div>
@@ -4397,6 +4841,8 @@
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') pullCloudState(false);
       });
+    } else if (isLocalHost()) {
+      setSaveStatus('Lokal (Aman)', false);
     }
   </script>
 </body>
